@@ -1,4 +1,3 @@
-import json
 import os
 import sys
 
@@ -8,81 +7,35 @@ sys.path.insert(0, ROOT)
 
 import pixiv_novel_items as I                                # noqa: E402
 
-
-def _resp(exists, deleted=False):
-    if exists:
-        return json.dumps({"error": False, "body": {"content": "x"}}).encode()
-    if deleted:
-        return json.dumps({"error": True, "message": "deleted"}).encode()
-    return json.dumps({"error": True, "message": ""}).encode()
+# The id-existence/frontier-detection ALGORITHM itself (including its own
+# regression test for the real gap-near-the-frontier bug) is tested once,
+# in pixiv-discovery's own test suite -- not duplicated here. These tests
+# only cover that this project's thin wrappers delegate to it correctly
+# with the right URL template, plus this project's own CLI/state logic.
 
 
-def test_novel_exists_true_for_ok_response(monkeypatch):
-    monkeypatch.setattr(I, "fetch", lambda url, log=print: (200, _resp(True)))
+def test_novel_exists_delegates_to_pixivdiscovery_with_novel_url(monkeypatch):
+    calls = []
+    monkeypatch.setattr(I.pixivdiscovery, "id_exists",
+                        lambda url_fmt, nid, ua, log=print: calls.append((url_fmt, nid)) or True)
     assert I.novel_exists(100) is True
+    assert calls == [(I.NOVEL_URL_FMT, 100)]
 
 
-def test_novel_exists_true_for_deleted_response(monkeypatch):
-    monkeypatch.setattr(I, "fetch", lambda url, log=print: (200, _resp(False, deleted=True)))
-    assert I.novel_exists(100) is True
-
-
-def test_novel_exists_false_for_never_issued(monkeypatch):
-    monkeypatch.setattr(I, "fetch", lambda url, log=print: (200, _resp(False)))
-    assert I.novel_exists(999999999) is False
-
-
-def test_detect_frontier_coarse_then_fine_search(monkeypatch):
-    REAL_FRONTIER = 12_000_000
+def test_detect_frontier_delegates_to_pixivdiscovery_with_novel_url(monkeypatch):
     calls = []
 
-    def fake_exists(nid, log=print):
-        calls.append(nid)
-        return nid <= REAL_FRONTIER
+    def fake_detect_frontier(url_fmt, ua, **kw):
+        calls.append((url_fmt, kw))
+        return 54321
 
-    monkeypatch.setattr(I, "novel_exists", fake_exists)
+    monkeypatch.setattr(I.pixivdiscovery, "detect_frontier", fake_detect_frontier)
     frontier = I.detect_frontier(seed=1, margin=0, coarse_step=5_000_000,
                                  confirm_run=5)
-    # confirm_run=5 binary search narrows to within confirm_run of the truth.
-    assert abs(frontier - REAL_FRONTIER) <= 5
-    assert len(calls) < 500
-
-
-def test_detect_frontier_survives_a_local_gap_near_the_true_frontier(monkeypatch):
-    """A scattered, narrower-than-confirm_run gap must not be mistaken for
-    the real frontier -- the actual bug this design fixes (see module
-    docstring: id 230 and 1,000,000-1,000,005 don't exist on the real
-    site even though surrounding ids do)."""
-    REAL_FRONTIER = 12_000_000
-    GAP_START, GAP_WIDTH = 8_000_000, 3   # narrower than confirm_run=10 below
-
-    def fake_exists(nid, log=print):
-        if GAP_START <= nid < GAP_START + GAP_WIDTH:
-            return False
-        return nid <= REAL_FRONTIER
-
-    monkeypatch.setattr(I, "novel_exists", fake_exists)
-    frontier = I.detect_frontier(seed=1, margin=0, coarse_step=5_000_000,
-                                 confirm_run=10)
-    assert abs(frontier - REAL_FRONTIER) <= 10
-
-
-def test_detect_frontier_applies_margin(monkeypatch):
-    monkeypatch.setattr(I, "novel_exists", lambda nid, log=print: nid <= 500)
-    frontier = I.detect_frontier(seed=1, margin=100, coarse_step=200,
-                                 confirm_run=5)
-    # within confirm_run of the true 500+100=600 -- the binary search's own
-    # resolution limit, not an exact value.
-    assert abs(frontier - 600) <= 5
-
-
-def test_detect_frontier_raises_if_seed_itself_missing(monkeypatch):
-    monkeypatch.setattr(I, "novel_exists", lambda nid, log=print: False)
-    try:
-        I.detect_frontier(seed=1)
-        raise AssertionError("expected RuntimeError")
-    except RuntimeError as exc:
-        assert "does not exist" in str(exc)
+    assert frontier == 54321
+    assert calls[0][0] == I.NOVEL_URL_FMT
+    assert calls[0][1]["seed"] == 1
+    assert calls[0][1]["confirm_run"] == 5
 
 
 def test_main_writes_sequential_items_and_updates_state(tmp_path):
@@ -126,3 +79,13 @@ def test_main_limit_truncates(tmp_path):
     assert rc == 0
     with open(out_path) as fh:
         assert fh.read().splitlines() == ["novel:1", "novel:2", "novel:3"]
+
+
+def test_main_uses_detect_frontier_as_default_end(monkeypatch, tmp_path):
+    monkeypatch.setattr(I, "detect_frontier", lambda log=print: 5)
+    out_path = str(tmp_path / "out.txt")
+    rc = I.main(["--start", "1", "--limit", "100", "--out", out_path, "--quiet"])
+    assert rc == 0
+    with open(out_path) as fh:
+        assert fh.read().splitlines() == ["novel:1", "novel:2", "novel:3",
+                                          "novel:4", "novel:5"]

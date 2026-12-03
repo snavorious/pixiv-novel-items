@@ -12,23 +12,17 @@ frontier and pixiv's own "not yet issued" signature (`error: true` with
 an EMPTY `message`) immediately above it, the same shape
 pixiv-ugoira-items' sibling seeder found for illustration ids.
 
-Frontier detection: a real bug surfaced during development and is fixed
-here (and in pixiv-ugoira-items' sibling implementation) -- novel ids are
-NOT densely populated the way a naive "exists below the frontier, doesn't
-above" binary search assumes. Confirmed live: id 230 and the whole
-1,000,000-1,000,005 range return pixiv's own "not yet issued" signature
-even though id 1000 and id 1,000,010 both exist -- real, scattered gaps
-(deleted/cancelled novels) wide enough to fool a single-probe binary
-search into stopping at a gap instead of the true frontier, which is what
-an early version of this script actually did (converged on `229` as the
-"frontier" when real novel ids already reach into the tens of millions).
-Fixed with `_exists_confirmed`: any position is only treated as "past the
-frontier" if an entire RUN of consecutive ids (default 30) all come back
-not-yet-issued, which the real, much narrower gaps found during testing
-(at most ~100 ids wide) don't survive. A coarse step scan first narrows
-to the 5-million-wide window containing the true transition, then a
-binary search within that window using the same run-confirmed check
-narrows further, before the usual safety margin is added on top.
+The id-existence/frontier-detection logic itself lives in the sibling
+[`pixiv-discovery`](https://github.com/kanuvutiq/pixiv-discovery) package
+(shared with `pixiv-ugoira-items`, which sweeps pixiv's separate, disjoint
+illustration id space the exact same way) -- see that module's own
+docstring for the real bug a naive single-probe binary search caused here
+first (converged on id `229` as the "frontier" when real novel ids
+already reach into the tens of millions -- novel id existence has real,
+scattered gaps, e.g. id 230 and the whole 1,000,000-1,000,005 range don't
+exist despite surrounding ids existing fine) and why that fix now lives in
+one shared place instead of being duplicated across both id-space
+seeders.
 
 Unlike ugoira (a subtype mixed into the illustration id space), EVERY
 novel id this seeder emits is a real candidate for `pixiv-novel-grab` --
@@ -47,89 +41,32 @@ import os
 import random
 import sys
 import time
-import urllib.error
-import urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+DISCOVERY_DIR = os.path.join(HERE, os.pardir, "pixiv-discovery")
+if os.path.isdir(DISCOVERY_DIR):
+    sys.path.insert(0, DISCOVERY_DIR)
+try:
+    import pixivdiscovery
+except ImportError:
+    pixivdiscovery = None
 
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
      "(KHTML, like Gecko) Chrome/120.0 Safari/537.36 pixiv-novel-items/0.1")
 NOVEL_URL_FMT = "https://www.pixiv.net/ajax/novel/%d"
 
 
-def fetch(url, retries=4, log=print):
-    last_exc = None
-    for attempt in range(retries):
-        try:
-            req = urllib.request.Request(
-                url, headers={"User-Agent": UA, "Referer": "https://www.pixiv.net/"})
-            with urllib.request.urlopen(req, timeout=20) as resp:
-                return resp.status, resp.read()
-        except urllib.error.HTTPError as exc:
-            return exc.code, exc.read()
-        except Exception as exc:
-            last_exc = exc
-            log("retrying %s after %s" % (url, exc))
-            time.sleep(2.0 * (attempt + 1))
-    raise last_exc
-
-
 def novel_exists(novel_id, log=print):
-    """True if pixiv currently has SOME response for this id (exists or
-    was deleted -- either way the id has been issued), False only for the
-    "never issued yet" signature (`error: true`, empty `message`)."""
-    status, body = fetch(NOVEL_URL_FMT % novel_id, log=log)
-    if status != 200:
-        return False
-    try:
-        data = json.loads(body.decode("utf-8", "replace"))
-    except ValueError:
-        return False
-    if not data.get("error"):
-        return True
-    return bool(data.get("message"))
-
-
-def _exists_confirmed(exists_fn, start_id, run, log=print):
-    """True if ANY id in [start_id, start_id+run) exists -- the id space
-    around here is still "issued", a local gap notwithstanding. False only
-    if the ENTIRE run comes back not-yet-issued, treated as genuinely past
-    the frontier. See module docstring for why a single-probe check isn't
-    reliable here."""
-    return any(exists_fn(start_id + i, log=log) for i in range(run))
+    return pixivdiscovery.id_exists(NOVEL_URL_FMT, novel_id, UA, log=log)
 
 
 def detect_frontier(log=print, margin=2_000_000, seed=1,
                     coarse_step=5_000_000, max_coarse_steps=200,
                     confirm_run=30):
-    """Coarse step scan, then a run-confirmed binary search within the
-    5-million-wide window that scan finds, for the current novel id
-    ceiling (see module docstring)."""
-    if not novel_exists(seed, log=log):
-        raise RuntimeError("seed id %d does not exist; cannot detect frontier" % seed)
-    lo = seed
-    hi = None
-    pos = seed
-    for _ in range(max_coarse_steps):
-        pos += coarse_step
-        if _exists_confirmed(novel_exists, pos, confirm_run, log=log):
-            lo = pos
-        else:
-            hi = pos
-            break
-    else:
-        raise RuntimeError("frontier not found after %d coarse steps of %d "
-                           "from seed %d" % (max_coarse_steps, coarse_step, seed))
-
-    while hi - lo > confirm_run:
-        mid = (lo + hi) // 2
-        if _exists_confirmed(novel_exists, mid, confirm_run, log=log):
-            lo = mid
-        else:
-            hi = mid
-
-    frontier = lo + margin
-    log("detected novel id frontier: last-confirmed-active-window %d "
-       "(+%d margin) = %d" % (lo, margin, frontier))
-    return frontier
+    return pixivdiscovery.detect_frontier(
+        NOVEL_URL_FMT, UA, log=log, margin=margin, seed=seed,
+        coarse_step=coarse_step, max_coarse_steps=max_coarse_steps,
+        confirm_run=confirm_run)
 
 
 def load_state(path):
@@ -171,6 +108,11 @@ def main(argv=None):
     ap.add_argument("--survey-sample-size", type=int, default=30)
     ap.add_argument("--quiet", action="store_true")
     args = ap.parse_args(argv)
+
+    if pixivdiscovery is None:
+        print("error: could not import pixivdiscovery -- run from beside a "
+              "checked-out pixiv-discovery, or set PYTHONPATH", file=sys.stderr)
+        return 1
 
     log = (lambda *a: None) if args.quiet else (lambda m: print(m, file=sys.stderr))
 

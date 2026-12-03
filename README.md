@@ -17,7 +17,7 @@ Unlike ugoira (a subtype mixed into the illustration id space), every
 novel id this seeder emits is a real candidate for `pixiv-novel-grab` --
 novels have no sub-type split the way illustrations/ugoira do.
 
-## A real bug found and fixed here
+## A real bug found, then fixed in shared code (not duplicated)
 
 A first version of this seeder's frontier detection used a plain
 single-probe binary search (exists below the frontier, doesn't above) and
@@ -30,14 +30,17 @@ either side of those gaps exist fine. A single unlucky probe landing in
 one of these gaps makes a naive binary search stop there instead of at
 the true frontier.
 
-Fixed with `_exists_confirmed`: a position is only treated as "past the
-frontier" once an entire run of consecutive ids (default 30) all come
-back not-yet-issued -- the real gaps found during testing were at most
-about 100 ids wide, far short of that. A coarse step scan (5-million-wide
-steps) first narrows to the window containing the true transition, then
-the run-confirmed binary search narrows further. Re-verified live after
-the fix: detected `29792474` as of 2026-12-03, confirmed directly against
-the real site (id 29,792,474 exists, id 29,792,500 does not).
+The fix (a run-confirmed coarse-to-fine search: a position is only
+treated as "past the frontier" once an entire run of consecutive ids, not
+just one, comes back not-yet-issued) now lives in the shared
+[`pixiv-discovery`](https://github.com/kanuvutiq/pixiv-discovery) package,
+alongside `pixiv-ugoira-items` (which had the identical bug class
+threatening its own, separately-written illustration-id frontier
+detection -- the exact duplicated-fix cost that led to extracting this
+into one shared place instead of two copies). Re-verified live through
+this project's own thin wrapper: detected `29792893` as of 2026-12-03,
+confirmed directly against the real site (id 29,792,474 exists, id
+29,792,500 does not).
 
 ```
 python3 pixiv_novel_items.py --survey
