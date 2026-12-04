@@ -13,7 +13,7 @@ an EMPTY `message`) immediately above it, the same shape
 pixiv-ugoira-items' sibling seeder found for illustration ids.
 
 The id-existence/frontier-detection logic itself lives in the sibling
-[`pixiv-discovery`](https://github.com/kanuvutiq/pixiv-discovery) package
+[`pixiv-discovery`](https://github.com/snavorious/pixiv-discovery) package
 (shared with `pixiv-ugoira-items`, which sweeps pixiv's separate, disjoint
 illustration id space the exact same way) -- see that module's own
 docstring for the real bug a naive single-probe binary search caused here

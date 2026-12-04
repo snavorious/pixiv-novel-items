@@ -1,7 +1,7 @@
 # pixiv-novel-items
 
 The seeder half of a two-stage ArchiveTeam-style project for pixiv
-novels. [`pixiv-novel-grab`](https://github.com/kanuvutiq/pixiv-novel-grab)'s
+novels. [`pixiv-novel-grab`](https://github.com/snavorious/pixiv-novel-grab)'s
 `pipeline.py` is stage two: it consumes `novel:<id>` items a tracker
 hands it. This is stage one.
 
@@ -33,7 +33,7 @@ the true frontier.
 The fix (a run-confirmed coarse-to-fine search: a position is only
 treated as "past the frontier" once an entire run of consecutive ids, not
 just one, comes back not-yet-issued) now lives in the shared
-[`pixiv-discovery`](https://github.com/kanuvutiq/pixiv-discovery) package,
+[`pixiv-discovery`](https://github.com/snavorious/pixiv-discovery) package,
 alongside `pixiv-ugoira-items` (which had the identical bug class
 threatening its own, separately-written illustration-id frontier
 detection -- the exact duplicated-fix cost that led to extracting this
